@@ -2,6 +2,35 @@
 
 ## [Unreleased]
 
+## [3.13.0] - 2026-12-01
+
+### Added
+
+- `delete_photo_mockup_surface` deletes one surface of a photo mockup, for a
+  surface that does not match the product, and returns the surfaces and print
+  areas the mockup has left. A mockup keeps at least one surface, so deleting
+  its only one is refused. Costs 0 credits.
+- `create_2d_mockup` (and `create_photo_mockup`) takes the optional
+  `print_areas` the API accepts: up to 8 four-point quads, each with an
+  optional name, so a mockup can be created with its print areas already drawn
+  rather than created and then updated. It reads the same schema as
+  `update_2d_print_areas`.
+
+### Fixed
+
+- A photo mockup's `surfaces[]` now carry `points` and `bbox`, the four corners
+  and the box of the surface in source-image pixels, wherever they are
+  returned: `create_2d_mockup`, `get_2d_mockup`, `list_2d_mockups` and their
+  family spellings. The geometry used to be dropped, which left a caller unable
+  to see where a surface was and so unable to tell a surface that matched the
+  product from one that did not.
+
+### Changed
+
+- The photo mockup create and render descriptions name the tools that correct a
+  print area and a wrong surface instead of sending the caller to the dashboard
+  for both.
+
 ## [3.12.4] - 2026-11-27
 
 ### Changed

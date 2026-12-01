@@ -76,15 +76,16 @@ machine running the server.
 | `fix_seams` | Repair a pattern tile's seams so it repeats cleanly (always async) | 60 |
 | `list_fonts` | List the fonts available for text layers, including your uploads | 0 |
 | `create_upload_url` | Get an upload URL for a local file and the file URL it will have | 0 |
-| `create_2d_mockup` | Create a photo mockup with its printable surfaces ready to render | 25 |
+| `create_2d_mockup` | Create a photo mockup with its printable surfaces ready to render, with optional `print_areas` drawn on it from the start | 25 |
 | `render_2d_surface` | Print artwork across a whole surface (all-over) | 5 |
 | `render_2d_print_area` | Print artwork into one saved print area (a drawn zone) | 5 |
 | `render_video` | Animate a mockup into a video clip (always async) | cost-based (one per account at no charge, then cost-based) |
 | `upload_psd` | Upload a Photoshop PSD/PSB template (sync or async) | 0 |
 | `list_2d_mockups` | List saved photo mockup templates; use `customizable_only` for shopper-ready items, `folder_uuid` for one folder | 0 |
-| `get_2d_mockup` | Get one photo mockup's saved print areas and its surfaces | 0 |
+| `get_2d_mockup` | Get one photo mockup's saved print areas and its surfaces, each with the geometry that says where it sits | 0 |
 | `update_2d_print_areas` | Replace a photo mockup's print-area geometry | 0 |
 | `delete_2d_mockup` | Delete a photo mockup template | 0 |
+| `delete_photo_mockup_surface` | Delete one surface of a photo mockup, for a surface that does not match the product | 0 |
 | `list_folders` | List the folders in your mockup library | 0 |
 | `create_folder` | Create a folder, at the top of the library or inside another one | 0 |
 | `move_to_folder` | Move mockups and folders into one folder, or to the top of the library | 0 |
@@ -165,10 +166,21 @@ you leave out is left out of the request, so the renderer's own default
 applies rather than a copy of it kept here.
 
 Each entry in a photo mockup's `surfaces` carries a `label`, what the surface
-is, such as `pillow` or `wall`, so you can tell surfaces apart before you pick
-one. `update_2d_print_areas` takes an optional `print_area_id` on each
-area: an area that sends one of the mockup's ids keeps it, and an area without
-one gets a new id.
+is, such as `pillow` or `wall`, and the geometry that says where it sits on the
+source image: `points`, its four `[x, y]` corners, and `bbox`, its
+`{x, y, width, height}` box, both in source-image pixels. That is what lets you
+see a surface before you render onto it, and tell a surface that matches the
+product from one that does not. Drop the second with
+`delete_photo_mockup_surface`, which takes the mockup's `mockup_id` and that
+`surface_uuid`, cannot be undone, and hands back the surfaces and print areas
+the mockup has left. A mockup always keeps at least one surface, so deleting
+its only one is refused with a conflict.
+
+`update_2d_print_areas` replaces a mockup's print areas, and takes an optional
+`print_area_id` on each area: an area that sends one of the mockup's ids keeps
+it, and an area without one gets a new id. `create_2d_mockup` takes the same
+`print_areas` list, so a mockup can be created with its areas already drawn
+instead of created and then updated.
 
 ### Patterns
 

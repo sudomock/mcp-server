@@ -668,6 +668,39 @@ function publicPrintArea(value: unknown): Record<string, unknown> {
   };
 }
 
+/** A surface's bounding box in source-image pixels, or null when there is none. */
+function publicSurfaceBox(value: unknown): Record<string, unknown> | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const box = asRecord(value);
+  return {
+    x: box.x ?? null,
+    y: box.y ?? null,
+    width: box.width ?? null,
+    height: box.height ?? null,
+  };
+}
+
+/**
+ * One printable surface: one per printable product in the photo, or the main
+ * wall of a room photo, with `label` naming what the surface is, such as
+ * "wall" or "pillow", and `points` plus `bbox` saying where on the source
+ * image it sits. The geometry travels because a caller who cannot see where a
+ * surface is cannot tell a surface that matches the product from one that does
+ * not, and so cannot correct the second with delete_photo_mockup_surface. The
+ * fixed "coverage: full" that used to ride along named nothing the caller
+ * could act on while reading exactly like a dial they could turn, so it is
+ * still left out.
+ */
+function publicSurface(value: unknown): Record<string, unknown> {
+  const surface = asRecord(value);
+  return {
+    surface_uuid: surface.surface_uuid ?? null,
+    label: surface.label ?? null,
+    points: Array.isArray(surface.points) ? surface.points : [],
+    bbox: publicSurfaceBox(surface.bbox),
+  };
+}
+
 function publicTwoDMockup(value: unknown): Record<string, unknown> {
   const mockup = asRecord(value);
   const areas = Array.isArray(mockup.print_areas)
@@ -686,17 +719,7 @@ function publicTwoDMockup(value: unknown): Record<string, unknown> {
     source_width: mockup.source_width ?? null,
     source_height: mockup.source_height ?? null,
     print_areas: areas.map(publicPrintArea),
-    // One entry per printable product in the photo, or the main wall of a room
-    // photo, with label naming what the surface is, such as "wall" or
-    // "pillow". The fixed
-    // "coverage: full" that used to ride along named nothing the
-    // caller could act on while reading exactly like a dial they could turn.
-    surfaces: Array.isArray(mockup.surfaces)
-      ? mockup.surfaces.map((rawSurface) => {
-          const surface = asRecord(rawSurface);
-          return { surface_uuid: surface.surface_uuid ?? null, label: surface.label ?? null };
-        })
-      : [],
+    surfaces: Array.isArray(mockup.surfaces) ? mockup.surfaces.map(publicSurface) : [],
     version: mockup.version ?? null,
     created_at: mockup.created_at ?? null,
     updated_at: mockup.updated_at ?? null,
@@ -1702,13 +1725,42 @@ server.tool(
 // Tool: create_2d_mockup
 // ---------------------------------------------------------------------------
 
+/**
+ * Print areas as the API takes them, wherever they are sent: up to 8
+ * four-point quads in source-image pixels. create_2d_mockup seeds them and
+ * update_2d_print_areas replaces them, and both read this one schema, so the
+ * same payload cannot end up described two ways. Each call gives it its own
+ * description.
+ */
+const TWO_D_PRINT_AREAS = z
+  .array(
+    z.object({
+      points: z
+        .array(z.tuple([z.number(), z.number()]))
+        .length(4)
+        .describe("Four [x, y] points in top-left, top-right, bottom-right, bottom-left order"),
+      name: z.string().optional().describe("Optional display name for this print area"),
+      print_area_id: z
+        .string()
+        .optional()
+        .describe("Id of an existing print area of this mockup to keep its id. Leave it out for a new area."),
+    })
+  )
+  .min(0)
+  .max(8);
+
 server.tool(
   "create_2d_mockup",
-  "Create a reusable photo mockup from a public image URL. Returns the mockup ID and public render targets synchronously. Costs 25 credits. If the image is unsuitable, the 25 credits are refunded automatically. Set is_async=true to queue instead and receive a job_id to poll with get_job or wait_for_job. Use the dashboard for visual fine-tuning.",
+  "Create a reusable photo mockup from a public image URL. Returns the mockup ID and public render targets synchronously. Costs 25 credits. If the image is unsuitable, the 25 credits are refunded automatically. Set is_async=true to queue instead and receive a job_id to poll with get_job or wait_for_job. Correct a print area with update_2d_print_areas and a surface that does not match the product with delete_photo_mockup_surface; the dashboard is for looking at the result.",
   {
     source_url: z.string().describe("Public HTTPS URL of the product image"),
     name: z.string().optional().describe("Optional display name for the photo mockup"),
     idempotency_key: z.string().min(1).max(255).optional().describe("Optional retry-stable key for this create request"),
+    print_areas: TWO_D_PRINT_AREAS
+      .describe(
+        "Optional print areas to draw on the new mockup, 0 to 8 four-point quads in source-image pixels, each with an optional name. The create call assigns every area its own print_area_id, so leave print_area_id out here. Leave it out to create the mockup with its surfaces alone and draw print areas later with update_2d_print_areas."
+      )
+      .optional(),
     is_async: z
       .boolean()
       .default(false)
@@ -1716,9 +1768,10 @@ server.tool(
         "Queue creation instead of waiting. When true the API returns 202 with a job_id immediately -- poll with get_job, or call wait_for_job to block until it finishes and returns the mockup. Default false returns the mockup synchronously (201)."
       ),
   },
-  async ({ source_url, name, idempotency_key, is_async }) => {
+  async ({ source_url, name, idempotency_key, print_areas, is_async }) => {
     const body: Record<string, unknown> = { source_url: source_url.trim() };
     if (name) body.name = name;
+    if (print_areas !== undefined) body.print_areas = print_areas;
     if (is_async) body.is_async = true;
 
     const result = (await apiRequest({
@@ -1750,12 +1803,7 @@ server.tool(
         : Array.isArray(details.print_areas)
           ? details.print_areas
           : []).map(publicPrintArea),
-      surfaces: Array.isArray(details.surfaces)
-        ? details.surfaces.map((surface) => {
-            const value = surface as Record<string, unknown>;
-            return { surface_uuid: value.surface_uuid, label: value.label ?? null };
-          })
-        : [],
+      surfaces: Array.isArray(details.surfaces) ? details.surfaces.map(publicSurface) : [],
     };
     return { content: [{ type: "text" as const, text: JSON.stringify(summary, null, 2) }] };
   }
@@ -2043,7 +2091,7 @@ async function renderTwoD(
 server.registerTool(
   "render_2d_surface",
   {
-    description: "Render artwork across a whole surface: an all-over print. Every printable product in the photo, and the main wall of a room photo, is a surface with its own surface_uuid, listed by get_2d_mockup. Returns print_files (each with an export_path) and a render_uuid. Costs 5 credits. Use the dashboard for visual fine-tuning.",
+    description: "Render artwork across a whole surface: an all-over print. Every printable product in the photo, and the main wall of a room photo, is a surface with its own surface_uuid, listed by get_2d_mockup. Returns print_files (each with an export_path) and a render_uuid. Costs 5 credits. Correct a print area with update_2d_print_areas and a surface that does not match the product with delete_photo_mockup_surface; the dashboard is for looking at the result.",
     inputSchema: twoDRenderInput("surface", {
       ...TWO_D_SHARED,
       surface_uuid: z.string().describe("UUID of a surface from get_2d_mockup's surfaces[]: a printable product in the photo, or the main wall of a room photo."),
@@ -2093,7 +2141,7 @@ server.registerTool(
 server.registerTool(
   "render_2d_print_area",
   {
-    description: "Render artwork onto one saved print area -- a bounded zone somebody drew on the product, such as a chest logo. Read the print_area_id values from get_2d_mockup. Returns print_files (each with an export_path) and a render_uuid. Costs 5 credits. Use the dashboard for visual fine-tuning.",
+    description: "Render artwork onto one saved print area, a bounded zone somebody drew on the product, such as a chest logo. Read the print_area_id values from get_2d_mockup. Returns print_files (each with an export_path) and a render_uuid. Costs 5 credits. Correct a print area with update_2d_print_areas and a surface that does not match the product with delete_photo_mockup_surface; the dashboard is for looking at the result.",
     inputSchema: twoDRenderInput("print_area", {
       ...TWO_D_SHARED,
       print_area_uuid: z.string().describe("UUID of a saved print area from get_2d_mockup's print_areas[] (its print_area_id)."),
@@ -2197,23 +2245,9 @@ server.tool(
   "Replace a photo mockup's print areas with up to 8 four-point quads and return the updated geometry. An area sent with print_area_id keeps that id; an area without one gets a new id. An empty list is accepted only for verified full surfaces. Costs 0 credits.",
   {
     mockup_id: z.string().describe("UUID of the photo mockup to update"),
-    print_areas: z
-      .array(
-        z.object({
-          points: z
-            .array(z.tuple([z.number(), z.number()]))
-            .length(4)
-            .describe("Four [x, y] points in top-left, top-right, bottom-right, bottom-left order"),
-          name: z.string().optional().describe("Optional display name for this print area"),
-          print_area_id: z
-            .string()
-            .optional()
-            .describe("Id of an existing print area of this mockup to keep its id. Leave it out for a new area."),
-        })
-      )
-      .min(0)
-      .max(8)
-      .describe("Replacement print areas (0-8 four-point quads, each with an optional name and print_area_id)"),
+    print_areas: TWO_D_PRINT_AREAS.describe(
+      "Replacement print areas (0-8 four-point quads, each with an optional name and print_area_id)"
+    ),
   },
   async ({ mockup_id, print_areas }) => {
     const result = await apiRequest({
@@ -2258,6 +2292,46 @@ server.tool(
       data: {
         mockup_id,
         deleted: data.deleted !== false,
+      },
+    };
+    return { content: [{ type: "text" as const, text: JSON.stringify(output, null, 2) }] };
+  }
+);
+
+// ---------------------------------------------------------------------------
+// Tool: delete_photo_mockup_surface
+// ---------------------------------------------------------------------------
+
+server.tool(
+  "delete_photo_mockup_surface",
+  "Permanently delete one of a photo mockup's surfaces: how a surface that does not match the product gets dropped, so no render can target it. Cannot be undone. Returns the mockup's remaining surfaces and print areas. A photo mockup always keeps at least one surface, so deleting its only one is refused as a conflict (409), and a surface_uuid that is unknown or belongs to another mockup is not found (404). Costs 0 credits.",
+  {
+    mockup_id: z
+      .string()
+      .describe("UUID of the photo mockup the surface belongs to (mockup_id from list_photo_mockups)"),
+    surface_uuid: z
+      .string()
+      .describe("UUID of the surface to delete (a surfaces[].surface_uuid from get_photo_mockup)"),
+  },
+  async ({ mockup_id, surface_uuid }) => {
+    const result = await apiRequest({
+      method: "DELETE",
+      path: `/api/v1/photo-mockups/${mockup_id}/surfaces/${surface_uuid}`,
+    });
+    const envelope = asRecord(result);
+    const data = asRecord(envelope.data ?? result);
+    const areas = Array.isArray(data.print_areas)
+      ? data.print_areas
+      : Array.isArray(data.quads)
+        ? data.quads
+        : [];
+    const output = {
+      success: envelope.success !== false,
+      data: {
+        mockup_id: data.mockup_id ?? mockup_id,
+        deleted_surface_uuid: surface_uuid,
+        surfaces: Array.isArray(data.surfaces) ? data.surfaces.map(publicSurface) : [],
+        print_areas: areas.map(publicPrintArea),
       },
     };
     return { content: [{ type: "text" as const, text: JSON.stringify(output, null, 2) }] };
@@ -3364,7 +3438,7 @@ server.registerTool(
   "render_photo_mockup",
   {
     description:
-      "Render artwork onto a saved photo mockup. Name exactly one target: a print_area_uuid (a bounded zone somebody drew on the product, such as a chest logo; sized by fit or by width + height) or a surface_uuid (a whole printable product or the main wall of a room photo, for an all-over print; sized by coverage or by width + height). Read both from get_photo_mockup. Returns print_files (each with an export_path) and a render_uuid. Costs 5 credits. Family-name spelling of render_2d_surface and render_2d_print_area, which stay available and behave exactly as they did. Use the dashboard for visual fine-tuning.",
+      "Render artwork onto a saved photo mockup. Name exactly one target: a print_area_uuid (a bounded zone somebody drew on the product, such as a chest logo; sized by fit or by width + height) or a surface_uuid (a whole printable product or the main wall of a room photo, for an all-over print; sized by coverage or by width + height). Read both from get_photo_mockup. Returns print_files (each with an export_path) and a render_uuid. Costs 5 credits. Family-name spelling of render_2d_surface and render_2d_print_area, which stay available and behave exactly as they did. Correct a print area with update_2d_print_areas and a surface that does not match the product with delete_photo_mockup_surface; the dashboard is for looking at the result.",
     inputSchema: renderPhotoMockupInput,
   },
   async (args) => renderNamedTarget(args, photoMockupId(args.mockup_id, args.mockup_uuid))
@@ -3383,7 +3457,7 @@ server.registerTool(
   "render_2d_mockup",
   {
     description:
-      "Render artwork onto a saved photo mockup. Name exactly one target: a print_area_uuid (a bounded zone somebody drew on the product, such as a chest logo; sized by fit or by width + height) or a surface_uuid (a whole printable product or the main wall of a room photo, for an all-over print; sized by coverage or by width + height). Read both from get_2d_mockup. Returns print_files (each with an export_path) and a render_uuid. Costs 5 credits. Second name of render_photo_mockup: the same tool and behavior, with the mockup passed as mockup_uuid. Use the dashboard for visual fine-tuning.",
+      "Render artwork onto a saved photo mockup. Name exactly one target: a print_area_uuid (a bounded zone somebody drew on the product, such as a chest logo; sized by fit or by width + height) or a surface_uuid (a whole printable product or the main wall of a room photo, for an all-over print; sized by coverage or by width + height). Read both from get_2d_mockup. Returns print_files (each with an export_path) and a render_uuid. Costs 5 credits. Second name of render_photo_mockup: the same tool and behavior, with the mockup passed as mockup_uuid. Correct a print area with update_2d_print_areas and a surface that does not match the product with delete_photo_mockup_surface; the dashboard is for looking at the result.",
     inputSchema: photoRenderInput({
       ...TWO_D_SHARED,
       ...PHOTO_RENDER_TARGET,

@@ -50,6 +50,7 @@ const EXPECTED_TOOLS = [
   "get_2d_mockup",
   "update_2d_print_areas",
   "delete_2d_mockup",
+  "delete_photo_mockup_surface",
   "upload_psd",
   "get_job",
   "list_jobs",
@@ -101,7 +102,9 @@ test("registers every expected tool with a description + object input schema", a
     assert.ok("idempotency_key" in create2DProps);
     assert.ok(!("source_base64" in create2DProps));
     assert.ok(!("source_content_type" in create2DProps));
-    assert.ok(!("print_areas" in create2DProps));
+    // A create can seed the print areas the REST endpoint accepts, rather than
+    // leaving a caller to create the mockup and then replace them.
+    assert.ok("print_areas" in create2DProps);
   } finally {
     await client.close();
     await server.close();
@@ -981,8 +984,10 @@ test("2D create is sync-default (201) and every 2D path is plural + black-box", 
   const originalFetch = globalThis.fetch;
   const originalApiKey = process.env.SUDOMOCK_API_KEY;
   const quad = [[10, 20], [110, 20], [110, 120], [10, 120]];
+  const box = { x: 10, y: 20, width: 100, height: 100 };
   const idempotencyKeys = new Set<string>();
   const renderBodies: Array<Record<string, unknown>> = [];
+  const createBodies: Array<Record<string, unknown>> = [];
 
   globalThis.fetch = async (input, init) => {
     const url = String(input);
@@ -990,6 +995,7 @@ test("2D create is sync-default (201) and every 2D path is plural + black-box", 
 
     if (method === "POST" && url.endsWith("/api/v1/sudoai/2d-mockups")) {
       const body = JSON.parse(String(init?.body));
+      createBodies.push(body);
       const headers = new Headers(init?.headers);
       const idempotencyKey = headers.get("Idempotency-Key") ?? "";
       if (body.is_async === true) {
@@ -1032,7 +1038,7 @@ test("2D create is sync-default (201) and every 2D path is plural + black-box", 
             source_width: 1200,
             source_height: 900,
             quads: [{ print_area_id: "area-1", points: quad }],
-            surfaces: [{ surface_uuid: "surface-1", coverage: "full" }],
+            surfaces: [{ surface_uuid: "surface-1", points: quad, bbox: box, coverage: "full" }],
           },
           success: true,
         },
@@ -1049,11 +1055,7 @@ test("2D create is sync-default (201) and every 2D path is plural + black-box", 
           source_width: 1200,
           source_height: 900,
           quads: [{ print_area_id: "area-1", points: quad }],
-          // The stub above still sends the retired `coverage: "full"`, the way a
-          // server one deploy behind would during a rollout. It does not reach
-          // the caller: this reply is a whitelist, so a field we stopped
-          // publishing cannot come back through a stale upstream.
-          surfaces: [{ surface_uuid: "surface-1" }],
+          surfaces: [{ surface_uuid: "surface-1", label: "pillow", points: quad, bbox: box }],
         },
         success: true,
       });
@@ -1071,6 +1073,17 @@ test("2D create is sync-default (201) and every 2D path is plural + black-box", 
         total: 1,
         limit: 20,
         offset: 0,
+        success: true,
+      });
+    }
+
+    if (method === "DELETE" && url.endsWith("/api/v1/photo-mockups/mockup-123/surfaces/surface-2")) {
+      return Response.json({
+        data: {
+          mockup_id: "mockup-123",
+          surfaces: [{ surface_uuid: "surface-1", label: "pillow", points: quad, bbox: box, coverage: "full" }],
+          quads: [{ print_area_id: "area-1", points: quad }],
+        },
         success: true,
       });
     }
@@ -1144,10 +1157,25 @@ test("2D create is sync-default (201) and every 2D path is plural + black-box", 
     assert.equal(created.customizable, true);
     assert.equal(created.source_width, 1200);
     assert.deepEqual(created.print_areas, [{ print_area_id: "area-1", points: quad }]);
-    // A surface is named and nothing else. The retired `coverage: "full"` that
-    // rode along stated nothing a caller could act on while reading exactly
-    // like a dial they could turn.
-    assert.deepEqual(created.surfaces, [{ surface_uuid: "surface-1", label: null }]);
+    // A surface says where it is, so a caller can see a surface that does not
+    // match the product and delete it. The retired `coverage: "full"` the stub
+    // still sends, the way a server one deploy behind would, does not reach
+    // the caller: this reply is a whitelist, so a field we stopped publishing
+    // cannot come back through a stale upstream.
+    assert.deepEqual(created.surfaces, [
+      { surface_uuid: "surface-1", label: null, points: quad, bbox: box },
+    ]);
+    assert.equal(createBodies.at(-1)?.print_areas, undefined);
+
+    // Print areas sent with the create reach the body as they were written.
+    await client.callTool({
+      name: "create_2d_mockup",
+      arguments: {
+        source_url: "https://example.com/seeded.jpg",
+        print_areas: [{ points: quad, name: "Front" }],
+      },
+    });
+    assert.deepEqual(createBodies.at(-1)?.print_areas, [{ points: quad, name: "Front" }]);
 
     const detailsResult = await client.callTool({
       name: "get_2d_mockup",
@@ -1157,7 +1185,9 @@ test("2D create is sync-default (201) and every 2D path is plural + black-box", 
       (detailsResult.content as Array<{ type: "text"; text: string }>)[0].text
     );
     assert.deepEqual(details.data.print_areas, [{ print_area_id: "area-1", points: quad }]);
-    assert.deepEqual(details.data.surfaces, [{ surface_uuid: "surface-1", label: null }]);
+    assert.deepEqual(details.data.surfaces, [
+      { surface_uuid: "surface-1", label: "pillow", points: quad, bbox: box },
+    ]);
     assert.ok(!("quads" in details.data));
 
     const listResult = await client.callTool({
@@ -1286,9 +1316,25 @@ test("2D create is sync-default (201) and every 2D path is plural + black-box", 
     );
     assert.deepEqual(emptied.data.print_areas, []);
 
-    // Three creates reached the POST (sync, unsuitable, async); missing source
-    // fails schema validation before any request.
-    assert.equal(idempotencyKeys.size, 3);
+    // Deleting one surface hands back what the mockup has left, in the same
+    // shape every other reply gives a surface.
+    const surfaceDeleted = JSON.parse(
+      ((await client.callTool({
+        name: "delete_photo_mockup_surface",
+        arguments: { mockup_id: "mockup-123", surface_uuid: "surface-2" },
+      })).content as Array<{ type: "text"; text: string }>)[0].text
+    );
+    assert.equal(surfaceDeleted.success, true);
+    assert.equal(surfaceDeleted.data.mockup_id, "mockup-123");
+    assert.equal(surfaceDeleted.data.deleted_surface_uuid, "surface-2");
+    assert.deepEqual(surfaceDeleted.data.surfaces, [
+      { surface_uuid: "surface-1", label: "pillow", points: quad, bbox: box },
+    ]);
+    assert.deepEqual(surfaceDeleted.data.print_areas, [{ print_area_id: "area-1", points: quad }]);
+
+    // Four creates reached the POST (sync, seeded print areas, unsuitable,
+    // async); missing source fails schema validation before any request.
+    assert.equal(idempotencyKeys.size, 4);
   } finally {
     await client.close();
     await server.close();

@@ -26,7 +26,7 @@
     },
     {
       "name": "create_2d_mockup",
-      "description": "Create a reusable photo mockup from a public image URL. Returns the mockup ID and public render targets synchronously. Costs 25 credits. If the image is unsuitable, the 25 credits are refunded automatically. Set is_async=true to queue instead and receive a job_id to poll with get_job or wait_for_job. Use the dashboard for visual fine-tuning.",
+      "description": "Create a reusable photo mockup from a public image URL. Returns the mockup ID and public render targets synchronously. Costs 25 credits. If the image is unsuitable, the 25 credits are refunded automatically. Set is_async=true to queue instead and receive a job_id to poll with get_job or wait_for_job. Correct a print area with update_2d_print_areas and a surface that does not match the product with delete_photo_mockup_surface; the dashboard is for looking at the result.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -43,6 +43,45 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 255
+          },
+          "print_areas": {
+            "minItems": 0,
+            "maxItems": 8,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "points": {
+                  "minItems": 4,
+                  "maxItems": 4,
+                  "type": "array",
+                  "items": {
+                    "type": "array",
+                    "items": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "number"
+                      }
+                    ]
+                  },
+                  "description": "Four [x, y] points in top-left, top-right, bottom-right, bottom-left order"
+                },
+                "name": {
+                  "description": "Optional display name for this print area",
+                  "type": "string"
+                },
+                "print_area_id": {
+                  "description": "Id of an existing print area of this mockup to keep its id. Leave it out for a new area.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "points"
+              ]
+            },
+            "description": "Optional print areas to draw on the new mockup, 0 to 8 four-point quads in source-image pixels, each with an optional name. The create call assigns every area its own print_area_id, so leave print_area_id out here. Leave it out to create the mockup with its surfaces alone and draw print areas later with update_2d_print_areas."
           },
           "is_async": {
             "default": false,
@@ -80,7 +119,7 @@
     },
     {
       "name": "create_photo_mockup",
-      "description": "Create a reusable photo mockup from a public image URL. Returns the mockup ID and public render targets synchronously. Costs 25 credits. If the image is unsuitable, the 25 credits are refunded automatically. Set is_async=true to queue instead and receive a job_id to poll with get_job or wait_for_job. Use the dashboard for visual fine-tuning. Family-name spelling of create_2d_mockup: one tool under two names, same arguments, same behavior. Either name works.",
+      "description": "Create a reusable photo mockup from a public image URL. Returns the mockup ID and public render targets synchronously. Costs 25 credits. If the image is unsuitable, the 25 credits are refunded automatically. Set is_async=true to queue instead and receive a job_id to poll with get_job or wait_for_job. Correct a print area with update_2d_print_areas and a surface that does not match the product with delete_photo_mockup_surface; the dashboard is for looking at the result. Family-name spelling of create_2d_mockup: one tool under two names, same arguments, same behavior. Either name works.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -97,6 +136,45 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 255
+          },
+          "print_areas": {
+            "minItems": 0,
+            "maxItems": 8,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "points": {
+                  "minItems": 4,
+                  "maxItems": 4,
+                  "type": "array",
+                  "items": {
+                    "type": "array",
+                    "items": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "number"
+                      }
+                    ]
+                  },
+                  "description": "Four [x, y] points in top-left, top-right, bottom-right, bottom-left order"
+                },
+                "name": {
+                  "description": "Optional display name for this print area",
+                  "type": "string"
+                },
+                "print_area_id": {
+                  "description": "Id of an existing print area of this mockup to keep its id. Leave it out for a new area.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "points"
+              ]
+            },
+            "description": "Optional print areas to draw on the new mockup, 0 to 8 four-point quads in source-image pixels, each with an optional name. The create call assigns every area its own print_area_id, so leave print_area_id out here. Leave it out to create the mockup with its surfaces alone and draw print areas later with update_2d_print_areas."
           },
           "is_async": {
             "default": false,
@@ -241,6 +319,28 @@
         },
         "required": [
           "mockup_id"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "delete_photo_mockup_surface",
+      "description": "Permanently delete one of a photo mockup's surfaces: how a surface that does not match the product gets dropped, so no render can target it. Cannot be undone. Returns the mockup's remaining surfaces and print areas. A photo mockup always keeps at least one surface, so deleting its only one is refused as a conflict (409), and a surface_uuid that is unknown or belongs to another mockup is not found (404). Costs 0 credits.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mockup_id": {
+            "type": "string",
+            "description": "UUID of the photo mockup the surface belongs to (mockup_id from list_photo_mockups)"
+          },
+          "surface_uuid": {
+            "type": "string",
+            "description": "UUID of the surface to delete (a surfaces[].surface_uuid from get_photo_mockup)"
+          }
+        },
+        "required": [
+          "mockup_id",
+          "surface_uuid"
         ],
         "$schema": "http://json-schema.org/draft-07/schema#"
       }
@@ -836,7 +936,7 @@
     },
     {
       "name": "render_2d_mockup",
-      "description": "Render artwork onto a saved photo mockup. Name exactly one target: a print_area_uuid (a bounded zone somebody drew on the product, such as a chest logo; sized by fit or by width + height) or a surface_uuid (a whole printable product or the main wall of a room photo, for an all-over print; sized by coverage or by width + height). Read both from get_2d_mockup. Returns print_files (each with an export_path) and a render_uuid. Costs 5 credits. Second name of render_photo_mockup: the same tool and behavior, with the mockup passed as mockup_uuid. Use the dashboard for visual fine-tuning.",
+      "description": "Render artwork onto a saved photo mockup. Name exactly one target: a print_area_uuid (a bounded zone somebody drew on the product, such as a chest logo; sized by fit or by width + height) or a surface_uuid (a whole printable product or the main wall of a room photo, for an all-over print; sized by coverage or by width + height). Read both from get_2d_mockup. Returns print_files (each with an export_path) and a render_uuid. Costs 5 credits. Second name of render_photo_mockup: the same tool and behavior, with the mockup passed as mockup_uuid. Correct a print area with update_2d_print_areas and a surface that does not match the product with delete_photo_mockup_surface; the dashboard is for looking at the result.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1013,7 +1113,7 @@
     },
     {
       "name": "render_2d_print_area",
-      "description": "Render artwork onto one saved print area -- a bounded zone somebody drew on the product, such as a chest logo. Read the print_area_id values from get_2d_mockup. Returns print_files (each with an export_path) and a render_uuid. Costs 5 credits. Use the dashboard for visual fine-tuning.",
+      "description": "Render artwork onto one saved print area, a bounded zone somebody drew on the product, such as a chest logo. Read the print_area_id values from get_2d_mockup. Returns print_files (each with an export_path) and a render_uuid. Costs 5 credits. Correct a print area with update_2d_print_areas and a surface that does not match the product with delete_photo_mockup_surface; the dashboard is for looking at the result.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1168,7 +1268,7 @@
     },
     {
       "name": "render_2d_surface",
-      "description": "Render artwork across a whole surface: an all-over print. Every printable product in the photo, and the main wall of a room photo, is a surface with its own surface_uuid, listed by get_2d_mockup. Returns print_files (each with an export_path) and a render_uuid. Costs 5 credits. Use the dashboard for visual fine-tuning.",
+      "description": "Render artwork across a whole surface: an all-over print. Every printable product in the photo, and the main wall of a room photo, is a surface with its own surface_uuid, listed by get_2d_mockup. Returns print_files (each with an export_path) and a render_uuid. Costs 5 credits. Correct a print area with update_2d_print_areas and a surface that does not match the product with delete_photo_mockup_surface; the dashboard is for looking at the result.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1897,7 +1997,7 @@
     },
     {
       "name": "render_photo_mockup",
-      "description": "Render artwork onto a saved photo mockup. Name exactly one target: a print_area_uuid (a bounded zone somebody drew on the product, such as a chest logo; sized by fit or by width + height) or a surface_uuid (a whole printable product or the main wall of a room photo, for an all-over print; sized by coverage or by width + height). Read both from get_photo_mockup. Returns print_files (each with an export_path) and a render_uuid. Costs 5 credits. Family-name spelling of render_2d_surface and render_2d_print_area, which stay available and behave exactly as they did. Use the dashboard for visual fine-tuning.",
+      "description": "Render artwork onto a saved photo mockup. Name exactly one target: a print_area_uuid (a bounded zone somebody drew on the product, such as a chest logo; sized by fit or by width + height) or a surface_uuid (a whole printable product or the main wall of a room photo, for an all-over print; sized by coverage or by width + height). Read both from get_photo_mockup. Returns print_files (each with an export_path) and a render_uuid. Costs 5 credits. Family-name spelling of render_2d_surface and render_2d_print_area, which stay available and behave exactly as they did. Correct a print area with update_2d_print_areas and a surface that does not match the product with delete_photo_mockup_surface; the dashboard is for looking at the result.",
       "inputSchema": {
         "type": "object",
         "properties": {
