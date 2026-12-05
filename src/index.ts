@@ -3707,7 +3707,7 @@ server.registerTool(
   {
     title: "List Image to PSD orders",
     description:
-      "List the account's Image to PSD orders, newest first, unpaid drafts included. Each carries id, display_id (the short order number to show the user, e.g. IP-1042), mode, status, price_cents, currency, free_revisions_left, refund_by and, once delivered, delivered_mockup_uuid (the PSD mockup to render). status is pending_payment for a draft, then received; a create_image order passes through image_in_progress, image_ready (an image waits for the user's review), image_changes_requested and image_approved; then in_production, quality_check and delivered. refunded and cancelled end an order. Costs 0 credits.",
+      "List the account's Image to PSD orders, newest first, unpaid drafts included. Each carries id, display_id (the short order number to show the user, e.g. IP-1042), mode, status, price_cents, currency, free_revisions_left, refund_by and, once delivered, delivered_mockup_uuid (the PSD mockup to render). status is pending_payment for a draft, then received. awaiting_files means paid with the files not in yet: the order was paid on the website before signing in, the user adds the files on the order page in the dashboard, and the refund clock starts when they arrive. A create_image order passes through image_in_progress, image_ready (an image waits for the user's review), image_changes_requested and image_approved; then in_production, quality_check and delivered. refunded and cancelled end an order. Costs 0 credits.",
     inputSchema: {},
     annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
   },
@@ -3719,7 +3719,7 @@ server.registerTool(
   {
     title: "Get an Image to PSD order",
     description:
-      "Read one Image to PSD order: its status, the brief, every image version with the user's answer to it (image_proposals), the download_url of the delivered PSD, its revisions and can_request_revision. When status is image_ready, show the latest image_url to the user and ask whether to approve it or what to change. clock_paused is true while an image waits for that review; refund_by is when the full refund falls due if the PSD is not delivered. Links last one hour; read the order again for fresh ones. Costs 0 credits.",
+      "Read one Image to PSD order: its status, the brief, every image version with the user's answer to it (image_proposals), the download_url of the delivered PSD, its revisions and can_request_revision. When status is image_ready, show the latest image_url to the user and ask whether to approve it or what to change. When status is awaiting_files, the order is paid and waits for its files: the user adds them on the order page in the dashboard. clock_paused is true while an image waits for that review; refund_by is when the full refund falls due if the PSD is not delivered. Links last one hour; read the order again for fresh ones. Costs 0 credits.",
     inputSchema: { order_id: ORDER_ID },
     annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
   },
