@@ -159,7 +159,7 @@
     },
     {
       "name": "create_image_to_psd_order",
-      "description": "Start an Image to PSD order: a layered PSD mockup made from the user's photo or artwork (mode from_photo) or from a description (mode create_image). It lands in the account's PSD mockups, ready to render. This creates an unpaid draft at today's price and charges nothing; confirm_image_to_psd_order pays for it. from_photo needs artwork_key and can carry marks drawn on that photo: colour areas, print areas and notes. create_image needs brief_text; the user reviews an image first, asks for changes as often as they like, and the PSD is made from the image they approve. Image to PSD: $49.50 launch price until January 31, 2027, then $99 per PSD. Usually ready within 24 hours. Two free PSD revisions, then $19 each. Image changes before production are free. Returns the draft with its id, price_cents and currency. Show the user that price before anything is confirmed.",
+      "description": "Start an Image to PSD order: a layered PSD mockup made from the user's photo or artwork (mode from_photo) or from a description (mode create_image). It lands in the account's PSD mockups, ready to render. This creates an unpaid draft at today's price and charges nothing; confirm_image_to_psd_order pays for it. from_photo needs artwork_key and can carry marks drawn on that photo or on a reference image: colour areas, print areas and notes. create_image needs brief_text; the user reviews an image first, asks for changes as often as they like, and the PSD is made from the image they approve. Image to PSD: $49.50 launch price until January 31, 2027, then $99 per PSD. Usually ready within 24 hours. Two free PSD revisions, then $19 each. Image changes before production are free. Returns the draft with its id, price_cents and currency. Show the user that price before anything is confirmed.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -182,7 +182,7 @@
             "maxLength": 5000
           },
           "marks": {
-            "description": "from_photo only: areas marked on the photo, up to 50, with up to 5000 points in all.",
+            "description": "from_photo only: areas marked on the photo or on a reference image, up to 50, with up to 5000 points in all.",
             "maxItems": 50,
             "type": "array",
             "items": {
@@ -202,6 +202,11 @@
                   "type": "string",
                   "maxLength": 100
                 },
+                "file_key": {
+                  "description": "The image this mark is drawn on: artwork_key or one of reference_keys. Leave it out for artwork_key.",
+                  "type": "string",
+                  "maxLength": 300
+                },
                 "shape": {
                   "type": "object",
                   "properties": {
@@ -210,12 +215,13 @@
                       "enum": [
                         "rect",
                         "polygon",
-                        "path"
+                        "path",
+                        "point"
                       ],
-                      "description": "rect: two opposite corners. polygon: a closed outline, 3 points or more. path: an open line, 2 points or more."
+                      "description": "rect: two opposite corners. polygon: a closed outline, 3 points or more. path: a line of 2 points or more, or a brush stroke when it has a width. point: one spot, e.g. a pinned note."
                     },
                     "points": {
-                      "minItems": 2,
+                      "minItems": 1,
                       "maxItems": 500,
                       "type": "array",
                       "items": {
@@ -234,11 +240,52 @@
                         ],
                         "description": "[x, y], each from 0 to 1 relative to the image's width and height"
                       }
+                    },
+                    "width": {
+                      "description": "For a path painted with a brush: the brush width as a fraction of the image width.",
+                      "type": "number",
+                      "exclusiveMinimum": 0,
+                      "maximum": 1
                     }
                   },
                   "required": [
                     "kind",
                     "points"
+                  ]
+                },
+                "color_hex": {
+                  "description": "For a color mark: the colour it should be, as #RRGGBB.",
+                  "type": "string",
+                  "pattern": "^#[0-9A-Fa-f]{6}$"
+                },
+                "size": {
+                  "description": "For a print_area mark: its printed size.",
+                  "type": "object",
+                  "properties": {
+                    "width": {
+                      "type": "number",
+                      "exclusiveMinimum": 0,
+                      "maximum": 100000
+                    },
+                    "height": {
+                      "type": "number",
+                      "exclusiveMinimum": 0,
+                      "maximum": 100000
+                    },
+                    "unit": {
+                      "type": "string",
+                      "enum": [
+                        "in",
+                        "cm",
+                        "mm",
+                        "px"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "width",
+                    "height",
+                    "unit"
                   ]
                 },
                 "note": {
@@ -905,7 +952,7 @@
     },
     {
       "name": "list_image_to_psd_orders",
-      "description": "List the account's Image to PSD orders, newest first, unpaid drafts included. Each carries id, mode, status, price_cents, currency, free_revisions_left, refund_by and, once delivered, delivered_mockup_uuid (the PSD mockup to render). status is pending_payment for a draft, then received; a create_image order passes through image_in_progress, image_ready (an image waits for the user's review), image_changes_requested and image_approved; then in_production, quality_check and delivered. refunded and cancelled end an order. Costs 0 credits.",
+      "description": "List the account's Image to PSD orders, newest first, unpaid drafts included. Each carries id, display_id (the short order number to show the user, e.g. IP-1042), mode, status, price_cents, currency, free_revisions_left, refund_by and, once delivered, delivered_mockup_uuid (the PSD mockup to render). status is pending_payment for a draft, then received; a create_image order passes through image_in_progress, image_ready (an image waits for the user's review), image_changes_requested and image_approved; then in_production, quality_check and delivered. refunded and cancelled end an order. Costs 0 credits.",
       "inputSchema": {
         "type": "object",
         "properties": {},

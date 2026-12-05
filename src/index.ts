@@ -3575,7 +3575,7 @@ server.registerTool(
   {
     title: "Start an Image to PSD order",
     description:
-      `Start an Image to PSD order: a layered PSD mockup made from the user's photo or artwork (mode from_photo) or from a description (mode create_image). It lands in the account's PSD mockups, ready to render. This creates an unpaid draft at today's price and charges nothing; confirm_image_to_psd_order pays for it. from_photo needs artwork_key and can carry marks drawn on that photo: colour areas, print areas and notes. create_image needs brief_text; the user reviews an image first, asks for changes as often as they like, and the PSD is made from the image they approve. ${IMAGE_TO_PSD_PRICE} Returns the draft with its id, price_cents and currency. Show the user that price before anything is confirmed.`,
+      `Start an Image to PSD order: a layered PSD mockup made from the user's photo or artwork (mode from_photo) or from a description (mode create_image). It lands in the account's PSD mockups, ready to render. This creates an unpaid draft at today's price and charges nothing; confirm_image_to_psd_order pays for it. from_photo needs artwork_key and can carry marks drawn on that photo or on a reference image: colour areas, print areas and notes. create_image needs brief_text; the user reviews an image first, asks for changes as often as they like, and the PSD is made from the image they approve. ${IMAGE_TO_PSD_PRICE} Returns the draft with its id, price_cents and currency. Show the user that price before anything is confirmed.`,
     inputSchema: {
       mode: z
         .enum(["from_photo", "create_image"])
@@ -3589,18 +3589,38 @@ server.registerTool(
               .enum(["color", "print_area", "note"])
               .describe("color: an area whose colour should change. print_area: where artwork goes. note: a remark about an area."),
             label: z.string().max(100).optional().describe("A short name, e.g. \"Body\" or \"Front print\"."),
+            file_key: z
+              .string()
+              .max(300)
+              .optional()
+              .describe("The image this mark is drawn on: artwork_key or one of reference_keys. Leave it out for artwork_key."),
             shape: z.object({
               kind: z
-                .enum(["rect", "polygon", "path"])
-                .describe("rect: two opposite corners. polygon: a closed outline, 3 points or more. path: an open line, 2 points or more."),
-              points: z.array(NORMALIZED_POINT).min(2).max(500),
+                .enum(["rect", "polygon", "path", "point"])
+                .describe("rect: two opposite corners. polygon: a closed outline, 3 points or more. path: a line of 2 points or more, or a brush stroke when it has a width. point: one spot, e.g. a pinned note."),
+              points: z.array(NORMALIZED_POINT).min(1).max(500),
+              width: z
+                .number()
+                .positive()
+                .max(1)
+                .optional()
+                .describe("For a path painted with a brush: the brush width as a fraction of the image width."),
             }),
+            color_hex: z
+              .string()
+              .regex(/^#[0-9A-Fa-f]{6}$/)
+              .optional()
+              .describe("For a color mark: the colour it should be, as #RRGGBB."),
+            size: z
+              .object({ width: z.number().positive().max(100000), height: z.number().positive().max(100000), unit: z.enum(["in", "cm", "mm", "px"]) })
+              .optional()
+              .describe("For a print_area mark: its printed size."),
             note: z.string().max(1000).optional().describe("Anything else about this area."),
           })
         )
         .max(50)
         .optional()
-        .describe("from_photo only: areas marked on the photo, up to 50, with up to 5000 points in all."),
+        .describe("from_photo only: areas marked on the photo or on a reference image, up to 50, with up to 5000 points in all."),
       product_type: z.string().max(200).optional().describe("The product, e.g. \"heavyweight t-shirt\"."),
       colors: z
         .array(
@@ -3687,7 +3707,7 @@ server.registerTool(
   {
     title: "List Image to PSD orders",
     description:
-      "List the account's Image to PSD orders, newest first, unpaid drafts included. Each carries id, mode, status, price_cents, currency, free_revisions_left, refund_by and, once delivered, delivered_mockup_uuid (the PSD mockup to render). status is pending_payment for a draft, then received; a create_image order passes through image_in_progress, image_ready (an image waits for the user's review), image_changes_requested and image_approved; then in_production, quality_check and delivered. refunded and cancelled end an order. Costs 0 credits.",
+      "List the account's Image to PSD orders, newest first, unpaid drafts included. Each carries id, display_id (the short order number to show the user, e.g. IP-1042), mode, status, price_cents, currency, free_revisions_left, refund_by and, once delivered, delivered_mockup_uuid (the PSD mockup to render). status is pending_payment for a draft, then received; a create_image order passes through image_in_progress, image_ready (an image waits for the user's review), image_changes_requested and image_approved; then in_production, quality_check and delivered. refunded and cancelled end an order. Costs 0 credits.",
     inputSchema: {},
     annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
   },

@@ -103,7 +103,11 @@ test("a draft sends only the brief it was given, charges nothing, and names the 
     const answer = await call("create_image_to_psd_order", {
       mode: "from_photo",
       artwork_key: "org/1.png",
-      marks: [{ type: "print_area", shape: { kind: "rect", points: [[0.3, 0.2], [0.7, 0.6]] } }],
+      reference_keys: ["org/ref.png"],
+      marks: [
+        { type: "print_area", shape: { kind: "rect", points: [[0.3, 0.2], [0.7, 0.6]] }, size: { width: 12, height: 16, unit: "in" } },
+        { type: "color", file_key: "org/ref.png", color_hex: "#111111", shape: { kind: "point", points: [[0.5, 0.5]] } },
+      ],
     });
     assert.equal(answer.isError, false, answer.text);
     assert.deepEqual(sent, [{
@@ -113,7 +117,11 @@ test("a draft sends only the brief it was given, charges nothing, and names the 
         brief: {
           mode: "from_photo",
           artwork_key: "org/1.png",
-          marks: [{ type: "print_area", shape: { kind: "rect", points: [[0.3, 0.2], [0.7, 0.6]] } }],
+          reference_keys: ["org/ref.png"],
+          marks: [
+            { type: "print_area", shape: { kind: "rect", points: [[0.3, 0.2], [0.7, 0.6]] }, size: { width: 12, height: 16, unit: "in" } },
+            { type: "color", file_key: "org/ref.png", color_hex: "#111111", shape: { kind: "point", points: [[0.5, 0.5]] } },
+          ],
         },
       },
       idempotencyKey: null,
