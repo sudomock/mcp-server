@@ -78,6 +78,15 @@ const EXPECTED_TOOLS = [
   "get_2d_mockup_details",
   "send_webhook_test_event",
   "replay_failed_webhook_deliveries",
+  // Image to PSD.
+  "create_image_to_psd_upload_url",
+  "create_image_to_psd_order",
+  "confirm_image_to_psd_order",
+  "list_image_to_psd_orders",
+  "get_image_to_psd_order",
+  "approve_image_to_psd_image",
+  "request_image_to_psd_image_changes",
+  "request_image_to_psd_revision",
 ];
 
 test("registers every expected tool with a description + object input schema", async () => {

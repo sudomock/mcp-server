@@ -96,9 +96,11 @@ interface RequestOptions {
   body?: unknown;
   headers?: Record<string, string>;
   timeout?: number;
+  /** Hand on the API's own refusal (error_code, message, payment_url) instead of the fixed line. */
+  handOnRefusal?: boolean;
 }
 
-async function apiRequest({ method, path, params, body, headers: extraHeaders, timeout = DEFAULT_TIMEOUT }: RequestOptions): Promise<unknown> {
+async function apiRequest({ method, path, params, body, headers: extraHeaders, timeout = DEFAULT_TIMEOUT, handOnRefusal = false }: RequestOptions): Promise<unknown> {
   const apiKey = getApiKey();
 
   let url = `${BASE_URL}${path}`;
@@ -151,7 +153,11 @@ async function apiRequest({ method, path, params, body, headers: extraHeaders, t
         500: `SudoMock server error. Try again in a moment.`,
       };
 
-      const refusal = resp.status === 402 ? await outputSizeRefusal(resp) : null;
+      const refusal = handOnRefusal
+        ? await apiRefusal(resp)
+        : resp.status === 402
+          ? await outputSizeRefusal(resp)
+          : null;
       throw new ApiRequestError(
         refusal ?? errorMap[resp.status] ?? `SudoMock request failed (${resp.status}).`,
         `http_${resp.status}`
@@ -233,6 +239,38 @@ async function outputSizeRefusal(resp: Response): Promise<string | null> {
   } catch {
     return null;
   }
+}
+
+// An Image to PSD refusal names its own cause and remedy, and a payment refusal
+// carries the page where the order can still be paid. The fixed lines would
+// tell an account with no card on file to "add credits", which pays for
+// nothing here, so the API's words are handed on. A body with no error_code
+// and no field errors falls back to the fixed line.
+async function apiRefusal(resp: Response): Promise<string | null> {
+  let body: Record<string, unknown>;
+  try {
+    body = asRecord(await resp.json());
+  } catch {
+    return null;
+  }
+  const code = publicCode(body.error_code);
+  const fields = (Array.isArray(body.errors) ? body.errors : [])
+    .map((entry) => {
+      const error = asRecord(entry);
+      const message = publicText(error.message);
+      return message ? `${publicText(error.field, "request")}: ${message}` : null;
+    })
+    .filter((line): line is string => line !== null);
+  if (!code && !fields.length) return null;
+
+  const message = publicText(body.message) ?? publicText(body.detail) ?? "";
+  const said = [message, ...fields].filter(Boolean).join(" ") + (code ? ` (error_code ${code})` : "");
+  if (resp.status !== 402) return said;
+
+  const paymentUrl = publicText(body.payment_url);
+  return paymentUrl
+    ? `Not charged. ${said}\nNothing is paid until the user pays on the payment page. Give them this link:\n${paymentUrl}`
+    : `Not charged. ${said}`;
 }
 
 /**
@@ -2987,7 +3025,24 @@ server.tool(
 const UPLOAD_KINDS = {
   psd: { extensions: ["psd", "psb"], maxBytes: 300 * 1024 * 1024 },
   artwork: { extensions: ["png", "jpg", "jpeg", "webp", "gif"], maxBytes: 100 * 1024 * 1024 },
+  image_to_psd: {
+    extensions: ["png", "jpg", "jpeg", "webp", "gif", "svg", "pdf", "ai", "eps", "psd", "psb", "tif", "tiff"],
+    maxBytes: 300 * 1024 * 1024,
+  },
 } as const;
+
+// What a file is sent as when its type is known; anything else goes up as bytes.
+const UPLOAD_CONTENT_TYPES: Record<string, string> = {
+  png: "image/png",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  webp: "image/webp",
+  gif: "image/gif",
+  svg: "image/svg+xml",
+  pdf: "application/pdf",
+  tif: "image/tiff",
+  tiff: "image/tiff",
+};
 
 type UploadKind = keyof typeof UPLOAD_KINDS;
 
@@ -3033,13 +3088,13 @@ export async function readLocalUpload(filePath: string, kind: UploadKind): Promi
 
 server.tool(
   "upload_local_file",
-  "Upload a file from this machine and get back a URL for it. Use this when the file exists on disk and a tool needs a URL: pass the returned file_url as psd_file_url to upload_psd, or as artwork_url to any render tool. Set kind to \"psd\" for a .psd/.psb template or \"artwork\" for a .png/.jpg/.webp/.gif image. Costs 0 credits.",
+  "Upload a file from this machine and get back a URL for it. Use this when the file exists on disk and a tool needs a URL: pass the returned file_url as psd_file_url to upload_psd, or as artwork_url to any render tool. Set kind to \"psd\" for a .psd/.psb template or \"artwork\" for a .png/.jpg/.webp/.gif image. Set kind to \"image_to_psd\" for a file that goes with an Image to PSD order (png, jpg, jpeg, webp, gif, svg, pdf, ai, eps, psd, psb, tif, tiff): that returns a file_key instead of a file_url, to send as artwork_key or in reference_keys on create_image_to_psd_order, as mask_file_key on request_image_to_psd_image_changes, or in attachment_file_keys on request_image_to_psd_revision. Costs 0 credits.",
   {
     file_path: z.string().describe("Path to the file on this machine. Relative paths resolve against the server's working directory."),
     kind: z
-      .enum(["psd", "artwork"])
+      .enum(["psd", "artwork", "image_to_psd"])
       .default("psd")
-      .describe("\"psd\" for a .psd or .psb template, \"artwork\" for an image."),
+      .describe("\"psd\" for a .psd or .psb template, \"artwork\" for an image, \"image_to_psd\" for a file that goes with an Image to PSD order."),
   },
   async ({ file_path, kind }) => {
     let bytes: Buffer;
@@ -3052,15 +3107,22 @@ server.tool(
       };
     }
 
-    const signed = (await apiRequest({
-      method: "POST",
-      path: "/api/v1/uploads/sign",
-      body: { filename: file_path.split(/[\\/]/).pop() ?? "upload", kind },
-    })) as { data?: { upload_url?: string; file_url?: string } };
+    // An Image to PSD file is kept private to the account, so it is signed by
+    // that service and answered with a file_key rather than a readable URL.
+    const filename = file_path.split(/[\\/]/).pop() ?? "upload";
+    const signed = asRecord(
+      asRecord(
+        kind === "image_to_psd"
+          ? await apiRequest({ method: "POST", path: "/api/v1/image-to-psd/uploads", body: { filename }, handOnRefusal: true })
+          : await apiRequest({ method: "POST", path: "/api/v1/uploads/sign", body: { filename, kind } })
+      ).data
+    );
 
-    const uploadUrl = signed?.data?.upload_url;
-    const fileUrl = signed?.data?.file_url;
-    if (!uploadUrl || !fileUrl) {
+    const uploadUrl = publicText(signed.upload_url);
+    const result = kind === "image_to_psd"
+      ? { file_key: publicText(signed.file_key) }
+      : { file_url: publicText(signed.file_url) };
+    if (!uploadUrl || !Object.values(result)[0]) {
       return {
         isError: true,
         content: [{ type: "text" as const, text: "Could not prepare the upload. Try again." }],
@@ -3074,9 +3136,7 @@ server.tool(
     // it is; a PSD bucket takes any type.
     const extension = (file_path.split(".").pop() ?? "").toLowerCase();
     const contentType =
-      kind === "artwork"
-        ? ({ png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp", gif: "image/gif" } as Record<string, string>)[extension] ?? "application/octet-stream"
-        : "application/octet-stream";
+      kind === "psd" ? "application/octet-stream" : UPLOAD_CONTENT_TYPES[extension] ?? "application/octet-stream";
     const put = await fetch(uploadUrl, {
       method: "PUT",
       headers: { "Content-Type": contentType },
@@ -3092,7 +3152,7 @@ server.tool(
     return {
       content: [{
         type: "text" as const,
-        text: JSON.stringify({ file_url: fileUrl, bytes: bytes.length, kind }, null, 2),
+        text: JSON.stringify({ ...result, bytes: bytes.length, kind }, null, 2),
       }],
     };
   }
@@ -3465,6 +3525,272 @@ server.registerTool(
     }),
   },
   async (args) => renderNamedTarget(args, args.mockup_uuid)
+);
+
+// ---------------------------------------------------------------------------
+// Image to PSD: order a PSD made from a photo or from a description
+// ---------------------------------------------------------------------------
+//
+// Ordering is two calls on purpose: a draft that charges nothing, then a
+// confirm that charges the card on file. The confirm and a paid revision are
+// the only tools in this package that spend money rather than credits, so
+// their descriptions say so, say when not to call them, and carry
+// destructiveHint for clients that ask before such a call. Every request here
+// hands on the API's own refusal, including the payment page a 402 carries.
+
+const IMAGE_TO_PSD = "/api/v1/image-to-psd";
+const IMAGE_TO_PSD_PRICE =
+  "Image to PSD: $49.50 launch price until January 31, 2027, then $99 per PSD. Usually ready within 24 hours. " +
+  "Two free PSD revisions, then $19 each. Image changes before production are free.";
+const IMAGE_TO_PSD_FILE_KEY =
+  "the file_key from create_image_to_psd_upload_url, or from upload_local_file with kind \"image_to_psd\"";
+
+const NORMALIZED_POINT = z
+  .tuple([z.number().min(0).max(1), z.number().min(0).max(1)])
+  .describe("[x, y], each from 0 to 1 relative to the image's width and height");
+
+const ORDER_ID = z.string().describe("The order's id, from create_image_to_psd_order or list_image_to_psd_orders.");
+
+function imageToPsdAnswer(result: unknown, extra: Record<string, unknown> = {}) {
+  return { content: [{ type: "text" as const, text: JSON.stringify({ ...asRecord(result), ...extra }, null, 2) }] };
+}
+
+server.registerTool(
+  "create_image_to_psd_upload_url",
+  {
+    title: "Get an Image to PSD upload URL",
+    description:
+      `Get a URL to upload one file for an Image to PSD order: the photo or artwork to turn into a PSD, a reference file, a mask for image changes, or a file that shows a revision. PUT the file's bytes to upload_url, then send file_key where it is asked for: artwork_key or reference_keys on create_image_to_psd_order, mask_file_key on request_image_to_psd_image_changes, attachment_file_keys on request_image_to_psd_revision. Accepted: png, jpg, jpeg, webp, gif, svg, pdf, ai, eps, psd, psb, tif, tiff. The URL takes one file and expires after expires_in seconds; files stay private to the account. When the file is on the machine running this server, upload_local_file with kind "image_to_psd" uploads it in one step. Costs 0 credits.`,
+    inputSchema: {
+      filename: z.string().min(1).max(255).describe("The file's name, e.g. tee-front.png. Only its extension is read."),
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+  },
+  async ({ filename }) =>
+    imageToPsdAnswer(await apiRequest({ method: "POST", path: `${IMAGE_TO_PSD}/uploads`, body: { filename }, handOnRefusal: true }))
+);
+
+server.registerTool(
+  "create_image_to_psd_order",
+  {
+    title: "Start an Image to PSD order",
+    description:
+      `Start an Image to PSD order: a layered PSD mockup made from the user's photo or artwork (mode from_photo) or from a description (mode create_image). It lands in the account's PSD mockups, ready to render. This creates an unpaid draft at today's price and charges nothing; confirm_image_to_psd_order pays for it. from_photo needs artwork_key and can carry marks drawn on that photo: colour areas, print areas and notes. create_image needs brief_text; the user reviews an image first, asks for changes as often as they like, and the PSD is made from the image they approve. ${IMAGE_TO_PSD_PRICE} Returns the draft with its id, price_cents and currency. Show the user that price before anything is confirmed.`,
+    inputSchema: {
+      mode: z
+        .enum(["from_photo", "create_image"])
+        .describe("from_photo: turn the user's photo or artwork into a PSD. create_image: describe it, and approve an image first."),
+      artwork_key: z.string().max(300).optional().describe(`Required for from_photo: the photo or artwork, as ${IMAGE_TO_PSD_FILE_KEY}.`),
+      brief_text: z.string().max(5000).optional().describe("Required for create_image: what the PSD should show."),
+      marks: z
+        .array(
+          z.object({
+            type: z
+              .enum(["color", "print_area", "note"])
+              .describe("color: an area whose colour should change. print_area: where artwork goes. note: a remark about an area."),
+            label: z.string().max(100).optional().describe("A short name, e.g. \"Body\" or \"Front print\"."),
+            shape: z.object({
+              kind: z
+                .enum(["rect", "polygon", "path"])
+                .describe("rect: two opposite corners. polygon: a closed outline, 3 points or more. path: an open line, 2 points or more."),
+              points: z.array(NORMALIZED_POINT).min(2).max(500),
+            }),
+            note: z.string().max(1000).optional().describe("Anything else about this area."),
+          })
+        )
+        .max(50)
+        .optional()
+        .describe("from_photo only: areas marked on the photo, up to 50, with up to 5000 points in all."),
+      product_type: z.string().max(200).optional().describe("The product, e.g. \"heavyweight t-shirt\"."),
+      colors: z
+        .array(
+          z.object({
+            name: z.string().min(1).max(64).describe("What the colour is called, e.g. \"Heather grey\"."),
+            hex: z.string().regex(/^#[0-9A-Fa-f]{6}$/).describe("The colour as #RRGGBB."),
+          })
+        )
+        .max(50)
+        .optional()
+        .describe("Colours the PSD should offer."),
+      blank_brand: z.string().max(200).optional().describe("Blank manufacturer and model, e.g. \"Gildan 5000\"."),
+      print_area: z
+        .object({
+          width: z.number().positive().max(100000),
+          height: z.number().positive().max(100000),
+          unit: z.enum(["in", "cm", "mm", "px"]),
+          dpi: z.number().int().min(1).max(2400).optional().describe("Print resolution, when it matters."),
+          placement: z.string().max(200).optional().describe("Where the print sits, e.g. \"left chest\"."),
+        })
+        .optional()
+        .describe("The printable area's size, when it is known."),
+      reference_keys: z.array(z.string()).max(20).optional().describe(`Reference files, each as ${IMAGE_TO_PSD_FILE_KEY}.`),
+      notes: z.string().max(5000).optional().describe("Anything else."),
+      source_query: z.string().max(500).optional().describe("What the user searched for before ordering, if anything."),
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+  },
+  async ({ mode, ...brief }) => {
+    // The API refuses these too; saying so here spares a round trip.
+    if (mode === "from_photo" && !brief.artwork_key) {
+      throw new ApiRequestError("from_photo needs artwork_key: upload the photo or artwork first.", "invalid_brief");
+    }
+    if (mode === "create_image" && !brief.brief_text?.trim()) {
+      throw new ApiRequestError("create_image needs brief_text: describe the PSD the user needs.", "invalid_brief");
+    }
+    if (mode !== "from_photo" && brief.marks?.length) {
+      throw new ApiRequestError("marks are drawn on the user's photo, so they go with mode from_photo.", "invalid_brief");
+    }
+    const result = asRecord(
+      await apiRequest({ method: "POST", path: `${IMAGE_TO_PSD}/orders`, body: { brief: { mode, ...brief } }, handOnRefusal: true })
+    );
+    const draft = asRecord(result.data);
+    const price =
+      typeof draft.price_cents === "number"
+        ? ` It costs ${(draft.price_cents / 100).toFixed(2)} ${String(draft.currency ?? "usd").toUpperCase()}.`
+        : "";
+    return imageToPsdAnswer(result, {
+      next_step: `Nothing has been charged.${price} Tell the user the price, and call confirm_image_to_psd_order with this id only after they say yes.`,
+    });
+  }
+);
+
+server.registerTool(
+  "confirm_image_to_psd_order",
+  {
+    title: "Pay for an Image to PSD order",
+    description:
+      `Pay for an Image to PSD draft and start the work. This charges the order's price_cents to the card on file for the account, at once and without a payment page. Call it only after the user has seen the price and said yes in this conversation; never on your own initiative, to test, or for an order the user did not ask for. ${IMAGE_TO_PSD_PRICE} If the PSD is not delivered within 3 business days of working time, the full amount is refunded; time an image waits for the user's review does not count. When the card cannot be charged (an account without a paid plan, no card on file, a declined card, or a payment the bank asks the cardholder to confirm), nothing is charged, the order stays a draft and the answer carries a payment link: give it to the user to pay there. Calling it again on an order that is already paid returns the order unchanged with charged false and charges nothing. Follow the order with get_image_to_psd_order.`,
+    inputSchema: {
+      order_id: ORDER_ID,
+      idempotency_key: z
+        .string()
+        .min(1)
+        .max(255)
+        .optional()
+        .describe("Optional. A retried call with the same key gets the first call's result. An order is never charged twice either way."),
+    },
+    annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
+  },
+  async ({ order_id, idempotency_key }) =>
+    imageToPsdAnswer(
+      await apiRequest({
+        method: "POST",
+        path: `${IMAGE_TO_PSD}/orders/${encodeURIComponent(order_id)}/confirm`,
+        headers: { "Idempotency-Key": idempotency_key ?? randomUUID() },
+        handOnRefusal: true,
+      })
+    )
+);
+
+server.registerTool(
+  "list_image_to_psd_orders",
+  {
+    title: "List Image to PSD orders",
+    description:
+      "List the account's Image to PSD orders, newest first, unpaid drafts included. Each carries id, mode, status, price_cents, currency, free_revisions_left, refund_by and, once delivered, delivered_mockup_uuid (the PSD mockup to render). status is pending_payment for a draft, then received; a create_image order passes through image_in_progress, image_ready (an image waits for the user's review), image_changes_requested and image_approved; then in_production, quality_check and delivered. refunded and cancelled end an order. Costs 0 credits.",
+    inputSchema: {},
+    annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
+  },
+  async () => imageToPsdAnswer(await apiRequest({ method: "GET", path: `${IMAGE_TO_PSD}/orders`, handOnRefusal: true }))
+);
+
+server.registerTool(
+  "get_image_to_psd_order",
+  {
+    title: "Get an Image to PSD order",
+    description:
+      "Read one Image to PSD order: its status, the brief, every image version with the user's answer to it (image_proposals), the download_url of the delivered PSD, its revisions and can_request_revision. When status is image_ready, show the latest image_url to the user and ask whether to approve it or what to change. clock_paused is true while an image waits for that review; refund_by is when the full refund falls due if the PSD is not delivered. Links last one hour; read the order again for fresh ones. Costs 0 credits.",
+    inputSchema: { order_id: ORDER_ID },
+    annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
+  },
+  async ({ order_id }) =>
+    imageToPsdAnswer(
+      await apiRequest({ method: "GET", path: `${IMAGE_TO_PSD}/orders/${encodeURIComponent(order_id)}`, handOnRefusal: true })
+    )
+);
+
+server.registerTool(
+  "approve_image_to_psd_image",
+  {
+    title: "Approve the Image to PSD image",
+    description:
+      "Approve the image waiting for review on a create_image order (status image_ready); the PSD is made from that image. Approve only an image the user has seen and accepted. Once approved the image is final; a change after delivery is a PSD revision. Costs 0 credits.",
+    inputSchema: { order_id: ORDER_ID },
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+  },
+  async ({ order_id }) =>
+    imageToPsdAnswer(
+      await apiRequest({
+        method: "POST",
+        path: `${IMAGE_TO_PSD}/orders/${encodeURIComponent(order_id)}/image/approve`,
+        handOnRefusal: true,
+      })
+    )
+);
+
+server.registerTool(
+  "request_image_to_psd_image_changes",
+  {
+    title: "Ask for changes to the Image to PSD image",
+    description:
+      `Ask for changes to the image waiting for review on a create_image order (status image_ready). Say what should change in note, and where with either a mask (a PNG the size of the image, painted where the change goes, sent as ${IMAGE_TO_PSD_FILE_KEY}) or brush strokes over the image. Image changes are free and unlimited, and separate from PSD revisions. A new image version follows; read it with get_image_to_psd_order. Costs 0 credits.`,
+    inputSchema: {
+      order_id: ORDER_ID,
+      note: z.string().min(1).max(5000).describe("What should change."),
+      mask_file_key: z.string().max(300).optional().describe("A PNG the size of the image, painted where the change goes."),
+      strokes: z
+        .array(
+          z.object({
+            points: z.array(NORMALIZED_POINT).min(1).max(1000),
+            width: z.number().positive().max(1).describe("Brush width as a fraction of the image width."),
+          })
+        )
+        .max(100)
+        .optional()
+        .describe("Brush strokes over the areas to change, as an alternative to a mask. Up to 100 strokes and 10000 points in all."),
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+  },
+  async ({ order_id, ...changes }) =>
+    imageToPsdAnswer(
+      await apiRequest({
+        method: "POST",
+        path: `${IMAGE_TO_PSD}/orders/${encodeURIComponent(order_id)}/image/changes`,
+        body: changes,
+        handOnRefusal: true,
+      })
+    )
+);
+
+server.registerTool(
+  "request_image_to_psd_revision",
+  {
+    title: "Request an Image to PSD revision",
+    description:
+      `Ask for a change to a delivered Image to PSD order's PSD, within the original brief; a new product or a new angle is a new order. Two revisions per order are free. After that each revision costs $19, charged to the card on file at once: when free_revisions_left on get_image_to_psd_order is 0, tell the user about the $19 charge and call only after they say yes. One revision runs at a time per order. When the card cannot be charged, nothing is charged and the answer carries a payment link to give the user. Files that show the change go in attachment_file_keys, each as ${IMAGE_TO_PSD_FILE_KEY}.`,
+    inputSchema: {
+      order_id: ORDER_ID,
+      note: z.string().min(1).max(5000).describe("The change needed, within the original brief."),
+      attachment_file_keys: z.array(z.string()).max(10).optional().describe("Up to 10 files that show the change."),
+      idempotency_key: z
+        .string()
+        .min(1)
+        .max(255)
+        .optional()
+        .describe("Optional. A retried call with the same key gets the first call's result and is never charged twice."),
+    },
+    annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
+  },
+  async ({ order_id, note, attachment_file_keys, idempotency_key }) =>
+    imageToPsdAnswer(
+      await apiRequest({
+        method: "POST",
+        path: `${IMAGE_TO_PSD}/orders/${encodeURIComponent(order_id)}/revisions`,
+        body: { note, attachment_file_keys: attachment_file_keys ?? [] },
+        headers: { "Idempotency-Key": idempotency_key ?? randomUUID() },
+        handOnRefusal: true,
+      })
+    )
 );
 
 // ---------------------------------------------------------------------------

@@ -89,6 +89,14 @@ machine running the server.
 | `list_folders` | List the folders in your mockup library | 0 |
 | `create_folder` | Create a folder, at the top of the library or inside another one | 0 |
 | `move_to_folder` | Move mockups and folders into one folder, or to the top of the library | 0 |
+| `create_image_to_psd_upload_url` | Get an upload URL and a `file_key` for a file that goes with an Image to PSD order | 0 |
+| `create_image_to_psd_order` | Start an Image to PSD order as an unpaid draft, from a photo (`from_photo`) or a description (`create_image`) | 0, nothing is charged |
+| `confirm_image_to_psd_order` | Pay for a draft with the card on file and start the work | $49.50 launch price until January 31, 2027, then $99 per PSD |
+| `list_image_to_psd_orders` | List Image to PSD orders, drafts included | 0 |
+| `get_image_to_psd_order` | Read one order: status, image versions, the delivered PSD and its revisions | 0 |
+| `approve_image_to_psd_image` | Approve the image under review on a `create_image` order | 0 |
+| `request_image_to_psd_image_changes` | Ask for changes to the image under review, with a note and a mask or brush strokes | 0 |
+| `request_image_to_psd_revision` | Ask for a change to the delivered PSD | two free per order, then $19 each |
 | `get_job` | Check the status of an async job by job_id | 0 |
 | `wait_for_job` | Poll an async job until it succeeds or fails | 0 |
 | `list_jobs` | List async render, video, upload, and photo mockup jobs | 0 |
@@ -229,6 +237,28 @@ pass that URL straight back as `artwork_url` during that window. To clean
 artwork inline during a single render instead, pass
 `remove_background: true` to `render_mockup` or either photo mockup render tool. Either way it
 costs 5 credits per artwork, refunded automatically if processing fails.
+
+### Image to PSD
+
+Image to PSD is a layered PSD mockup made for you, from your photo or artwork or
+from a description. It lands in your PSD mockups, ready to render. Image to PSD:
+$49.50 launch price until January 31, 2027, then $99 per PSD. Usually ready
+within 24 hours. Two free PSD revisions, then $19 each. Image changes before
+production are free. If the PSD is not delivered within 3 business days, the
+full amount is refunded; time an image waits for your review does not count.
+
+Ordering takes two calls. `create_image_to_psd_order` opens an unpaid draft and
+charges nothing; `confirm_image_to_psd_order` charges the card on file for the
+account. Both tool descriptions tell the agent to confirm only after you have
+seen the price and said yes, and the two tools that can charge
+(`confirm_image_to_psd_order` and `request_image_to_psd_revision`) carry
+`destructiveHint`, so a client that asks before such a call asks here. When the
+card cannot be charged, nothing is charged, the order stays a draft and the
+answer carries a payment link to pay it on.
+
+A photo or a file for the order goes up with `upload_local_file` and
+`kind: "image_to_psd"`, which answers a `file_key`, or with
+`create_image_to_psd_upload_url` when the file is not on this machine.
 
 ### Webhooks
 

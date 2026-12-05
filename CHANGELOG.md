@@ -2,6 +2,23 @@
 
 ## [Unreleased]
 
+### Added
+
+- Image to PSD: order a layered PSD mockup made from a photo or from a
+  description. `create_image_to_psd_order` opens an unpaid draft and charges
+  nothing; `confirm_image_to_psd_order` pays for it with the card on file.
+  `list_image_to_psd_orders` and `get_image_to_psd_order` follow an order;
+  `approve_image_to_psd_image` and `request_image_to_psd_image_changes` answer
+  the image a `create_image` order shows first; `request_image_to_psd_revision`
+  asks for a change to the delivered PSD (two free, then $19 each, charged to
+  the card on file); `create_image_to_psd_upload_url` uploads a file for an
+  order. The two tools that can charge say so in their descriptions and carry
+  `destructiveHint`. A card that cannot be charged reaches the agent as the
+  API's own reason and a payment link, not as the fixed "Insufficient credits"
+  line.
+- `upload_local_file` takes `kind: "image_to_psd"` and answers with the
+  `file_key` an Image to PSD order takes.
+
 ## [3.13.0] - 2026-12-01
 
 ### Added

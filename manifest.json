@@ -2,6 +2,23 @@
   "generator": "scripts/export-manifest.ts",
   "tools": [
     {
+      "name": "approve_image_to_psd_image",
+      "description": "Approve the image waiting for review on a create_image order (status image_ready); the PSD is made from that image. Approve only an image the user has seen and accepted. Once approved the image is final; a change after delivery is a PSD revision. Costs 0 credits.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "The order's id, from create_image_to_psd_order or list_image_to_psd_orders."
+          }
+        },
+        "required": [
+          "order_id"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
       "name": "check_seams",
       "description": "Check whether a repeating pattern tile joins without a visible seam, before you render it with tile. Returns status: seamless, faint_seam or visible_seam. seams lists each side that does not join cleanly (left_right where the right edge meets the left, top_bottom where the bottom edge meets the top) with the pixel ranges along it. When status is visible_seam and fixable is true, suggest fix_seams; when fixable is false, unfixable_reason says why (transparent_edges or too_large). previous_fix holds your latest fix of the same image, if there is one, so it can be reused instead of fixed again. Synchronous. Costs 0 credits.",
       "inputSchema": {
@@ -20,6 +37,29 @@
         },
         "required": [
           "image_url"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "confirm_image_to_psd_order",
+      "description": "Pay for an Image to PSD draft and start the work. This charges the order's price_cents to the card on file for the account, at once and without a payment page. Call it only after the user has seen the price and said yes in this conversation; never on your own initiative, to test, or for an order the user did not ask for. Image to PSD: $49.50 launch price until January 31, 2027, then $99 per PSD. Usually ready within 24 hours. Two free PSD revisions, then $19 each. Image changes before production are free. If the PSD is not delivered within 3 business days of working time, the full amount is refunded; time an image waits for the user's review does not count. When the card cannot be charged (an account without a paid plan, no card on file, a declined card, or a payment the bank asks the cardholder to confirm), nothing is charged, the order stays a draft and the answer carries a payment link: give it to the user to pay there. Calling it again on an order that is already paid returns the order unchanged with charged false and charges nothing. Follow the order with get_image_to_psd_order.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "The order's id, from create_image_to_psd_order or list_image_to_psd_orders."
+          },
+          "idempotency_key": {
+            "description": "Optional. A retried call with the same key gets the first call's result. An order is never charged twice either way.",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          }
+        },
+        "required": [
+          "order_id"
         ],
         "$schema": "http://json-schema.org/draft-07/schema#"
       }
@@ -113,6 +153,222 @@
         },
         "required": [
           "name"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "create_image_to_psd_order",
+      "description": "Start an Image to PSD order: a layered PSD mockup made from the user's photo or artwork (mode from_photo) or from a description (mode create_image). It lands in the account's PSD mockups, ready to render. This creates an unpaid draft at today's price and charges nothing; confirm_image_to_psd_order pays for it. from_photo needs artwork_key and can carry marks drawn on that photo: colour areas, print areas and notes. create_image needs brief_text; the user reviews an image first, asks for changes as often as they like, and the PSD is made from the image they approve. Image to PSD: $49.50 launch price until January 31, 2027, then $99 per PSD. Usually ready within 24 hours. Two free PSD revisions, then $19 each. Image changes before production are free. Returns the draft with its id, price_cents and currency. Show the user that price before anything is confirmed.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "from_photo",
+              "create_image"
+            ],
+            "description": "from_photo: turn the user's photo or artwork into a PSD. create_image: describe it, and approve an image first."
+          },
+          "artwork_key": {
+            "description": "Required for from_photo: the photo or artwork, as the file_key from create_image_to_psd_upload_url, or from upload_local_file with kind \"image_to_psd\".",
+            "type": "string",
+            "maxLength": 300
+          },
+          "brief_text": {
+            "description": "Required for create_image: what the PSD should show.",
+            "type": "string",
+            "maxLength": 5000
+          },
+          "marks": {
+            "description": "from_photo only: areas marked on the photo, up to 50, with up to 5000 points in all.",
+            "maxItems": 50,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "type": "string",
+                  "enum": [
+                    "color",
+                    "print_area",
+                    "note"
+                  ],
+                  "description": "color: an area whose colour should change. print_area: where artwork goes. note: a remark about an area."
+                },
+                "label": {
+                  "description": "A short name, e.g. \"Body\" or \"Front print\".",
+                  "type": "string",
+                  "maxLength": 100
+                },
+                "shape": {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "rect",
+                        "polygon",
+                        "path"
+                      ],
+                      "description": "rect: two opposite corners. polygon: a closed outline, 3 points or more. path: an open line, 2 points or more."
+                    },
+                    "points": {
+                      "minItems": 2,
+                      "maxItems": 500,
+                      "type": "array",
+                      "items": {
+                        "type": "array",
+                        "items": [
+                          {
+                            "type": "number",
+                            "minimum": 0,
+                            "maximum": 1
+                          },
+                          {
+                            "type": "number",
+                            "minimum": 0,
+                            "maximum": 1
+                          }
+                        ],
+                        "description": "[x, y], each from 0 to 1 relative to the image's width and height"
+                      }
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "points"
+                  ]
+                },
+                "note": {
+                  "description": "Anything else about this area.",
+                  "type": "string",
+                  "maxLength": 1000
+                }
+              },
+              "required": [
+                "type",
+                "shape"
+              ]
+            }
+          },
+          "product_type": {
+            "description": "The product, e.g. \"heavyweight t-shirt\".",
+            "type": "string",
+            "maxLength": 200
+          },
+          "colors": {
+            "description": "Colours the PSD should offer.",
+            "maxItems": 50,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64,
+                  "description": "What the colour is called, e.g. \"Heather grey\"."
+                },
+                "hex": {
+                  "type": "string",
+                  "pattern": "^#[0-9A-Fa-f]{6}$",
+                  "description": "The colour as #RRGGBB."
+                }
+              },
+              "required": [
+                "name",
+                "hex"
+              ]
+            }
+          },
+          "blank_brand": {
+            "description": "Blank manufacturer and model, e.g. \"Gildan 5000\".",
+            "type": "string",
+            "maxLength": 200
+          },
+          "print_area": {
+            "description": "The printable area's size, when it is known.",
+            "type": "object",
+            "properties": {
+              "width": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "maximum": 100000
+              },
+              "height": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "maximum": 100000
+              },
+              "unit": {
+                "type": "string",
+                "enum": [
+                  "in",
+                  "cm",
+                  "mm",
+                  "px"
+                ]
+              },
+              "dpi": {
+                "description": "Print resolution, when it matters.",
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 2400
+              },
+              "placement": {
+                "description": "Where the print sits, e.g. \"left chest\".",
+                "type": "string",
+                "maxLength": 200
+              }
+            },
+            "required": [
+              "width",
+              "height",
+              "unit"
+            ]
+          },
+          "reference_keys": {
+            "description": "Reference files, each as the file_key from create_image_to_psd_upload_url, or from upload_local_file with kind \"image_to_psd\".",
+            "maxItems": 20,
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "notes": {
+            "description": "Anything else.",
+            "type": "string",
+            "maxLength": 5000
+          },
+          "source_query": {
+            "description": "What the user searched for before ordering, if anything.",
+            "type": "string",
+            "maxLength": 500
+          }
+        },
+        "required": [
+          "mode"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "create_image_to_psd_upload_url",
+      "description": "Get a URL to upload one file for an Image to PSD order: the photo or artwork to turn into a PSD, a reference file, a mask for image changes, or a file that shows a revision. PUT the file's bytes to upload_url, then send file_key where it is asked for: artwork_key or reference_keys on create_image_to_psd_order, mask_file_key on request_image_to_psd_image_changes, attachment_file_keys on request_image_to_psd_revision. Accepted: png, jpg, jpeg, webp, gif, svg, pdf, ai, eps, psd, psb, tif, tiff. The URL takes one file and expires after expires_in seconds; files stay private to the account. When the file is on the machine running this server, upload_local_file with kind \"image_to_psd\" uploads it in one step. Costs 0 credits.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "filename": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255,
+            "description": "The file's name, e.g. tee-front.png. Only its extension is read."
+          }
+        },
+        "required": [
+          "filename"
         ],
         "$schema": "http://json-schema.org/draft-07/schema#"
       }
@@ -452,6 +708,23 @@
       }
     },
     {
+      "name": "get_image_to_psd_order",
+      "description": "Read one Image to PSD order: its status, the brief, every image version with the user's answer to it (image_proposals), the download_url of the delivered PSD, its revisions and can_request_revision. When status is image_ready, show the latest image_url to the user and ask whether to approve it or what to change. clock_paused is true while an image waits for that review; refund_by is when the full refund falls due if the PSD is not delivered. Links last one hour; read the order again for fresh ones. Costs 0 credits.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "The order's id, from create_image_to_psd_order or list_image_to_psd_orders."
+          }
+        },
+        "required": [
+          "order_id"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
       "name": "get_job",
       "description": "Get the current status of any async render, video, upload, photo mockup, or seam fix job by its job_id. Returns status (queued|running|succeeded|failed), completed-result details and credits charged, or an error if failed. A seam fix job also reports stage (queued, fixing, finishing) while it runs. To block until done, use wait_for_job instead.",
       "inputSchema": {
@@ -627,6 +900,15 @@
             "maximum": 100
           }
         },
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "list_image_to_psd_orders",
+      "description": "List the account's Image to PSD orders, newest first, unpaid drafts included. Each carries id, mode, status, price_cents, currency, free_revisions_left, refund_by and, once delivered, delivered_mockup_uuid (the PSD mockup to render). status is pending_payment for a draft, then received; a create_image order passes through image_in_progress, image_ready (an image waits for the user's review), image_changes_requested and image_approved; then in_production, quality_check and delivered. refunded and cancelled end an order. Costs 0 credits.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
         "$schema": "http://json-schema.org/draft-07/schema#"
       }
     },
@@ -2932,6 +3214,114 @@
       }
     },
     {
+      "name": "request_image_to_psd_image_changes",
+      "description": "Ask for changes to the image waiting for review on a create_image order (status image_ready). Say what should change in note, and where with either a mask (a PNG the size of the image, painted where the change goes, sent as the file_key from create_image_to_psd_upload_url, or from upload_local_file with kind \"image_to_psd\") or brush strokes over the image. Image changes are free and unlimited, and separate from PSD revisions. A new image version follows; read it with get_image_to_psd_order. Costs 0 credits.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "The order's id, from create_image_to_psd_order or list_image_to_psd_orders."
+          },
+          "note": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 5000,
+            "description": "What should change."
+          },
+          "mask_file_key": {
+            "description": "A PNG the size of the image, painted where the change goes.",
+            "type": "string",
+            "maxLength": 300
+          },
+          "strokes": {
+            "description": "Brush strokes over the areas to change, as an alternative to a mask. Up to 100 strokes and 10000 points in all.",
+            "maxItems": 100,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "points": {
+                  "minItems": 1,
+                  "maxItems": 1000,
+                  "type": "array",
+                  "items": {
+                    "type": "array",
+                    "items": [
+                      {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
+                      },
+                      {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
+                      }
+                    ],
+                    "description": "[x, y], each from 0 to 1 relative to the image's width and height"
+                  }
+                },
+                "width": {
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "maximum": 1,
+                  "description": "Brush width as a fraction of the image width."
+                }
+              },
+              "required": [
+                "points",
+                "width"
+              ]
+            }
+          }
+        },
+        "required": [
+          "order_id",
+          "note"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
+      "name": "request_image_to_psd_revision",
+      "description": "Ask for a change to a delivered Image to PSD order's PSD, within the original brief; a new product or a new angle is a new order. Two revisions per order are free. After that each revision costs $19, charged to the card on file at once: when free_revisions_left on get_image_to_psd_order is 0, tell the user about the $19 charge and call only after they say yes. One revision runs at a time per order. When the card cannot be charged, nothing is charged and the answer carries a payment link to give the user. Files that show the change go in attachment_file_keys, each as the file_key from create_image_to_psd_upload_url, or from upload_local_file with kind \"image_to_psd\".",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "The order's id, from create_image_to_psd_order or list_image_to_psd_orders."
+          },
+          "note": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 5000,
+            "description": "The change needed, within the original brief."
+          },
+          "attachment_file_keys": {
+            "description": "Up to 10 files that show the change.",
+            "maxItems": 10,
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "idempotency_key": {
+            "description": "Optional. A retried call with the same key gets the first call's result and is never charged twice.",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          }
+        },
+        "required": [
+          "order_id",
+          "note"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      }
+    },
+    {
       "name": "rotate_webhook_secret",
       "description": "Rotate the signing secret for a webhook endpoint. A new secret is returned IN FULL exactly once -- update your verifier with it. The old secret stops being valid.",
       "inputSchema": {
@@ -3250,7 +3640,7 @@
     },
     {
       "name": "upload_local_file",
-      "description": "Upload a file from this machine and get back a URL for it. Use this when the file exists on disk and a tool needs a URL: pass the returned file_url as psd_file_url to upload_psd, or as artwork_url to any render tool. Set kind to \"psd\" for a .psd/.psb template or \"artwork\" for a .png/.jpg/.webp/.gif image. Costs 0 credits.",
+      "description": "Upload a file from this machine and get back a URL for it. Use this when the file exists on disk and a tool needs a URL: pass the returned file_url as psd_file_url to upload_psd, or as artwork_url to any render tool. Set kind to \"psd\" for a .psd/.psb template or \"artwork\" for a .png/.jpg/.webp/.gif image. Set kind to \"image_to_psd\" for a file that goes with an Image to PSD order (png, jpg, jpeg, webp, gif, svg, pdf, ai, eps, psd, psb, tif, tiff): that returns a file_key instead of a file_url, to send as artwork_key or in reference_keys on create_image_to_psd_order, as mask_file_key on request_image_to_psd_image_changes, or in attachment_file_keys on request_image_to_psd_revision. Costs 0 credits.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -3260,11 +3650,12 @@
           },
           "kind": {
             "default": "psd",
-            "description": "\"psd\" for a .psd or .psb template, \"artwork\" for an image.",
+            "description": "\"psd\" for a .psd or .psb template, \"artwork\" for an image, \"image_to_psd\" for a file that goes with an Image to PSD order.",
             "type": "string",
             "enum": [
               "psd",
-              "artwork"
+              "artwork",
+              "image_to_psd"
             ]
           }
         },
