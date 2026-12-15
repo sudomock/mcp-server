@@ -1,5 +1,15 @@
 # Changelog
 
+## [3.14.2] - 2026-12-15
+
+### Fixed
+
+- The package description fits the npm registry's 255 character limit, so
+  the listing shows it in full.
+- search_ready_made_mockups says what the hosted server says: copying a
+  ready-made mockup to the account costs nothing, and each render of it costs
+  5 credits.
+
 ## [3.14.1] - 2026-12-15
 
 ### Changed

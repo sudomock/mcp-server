@@ -1,8 +1,8 @@
 {
   "name": "@sudomock/mcp",
-  "version": "3.14.1",
+  "version": "3.14.2",
   "mcpName": "io.github.sudomock/mcp",
-  "description": "SudoMock MCP server for Claude, Cursor and VS Code. Start free with 500 credits and no credit card, then pay as you go or subscribe. Render from a free library of 6,900+ ready-made mockups, your own product photo or your own PSD: place artwork, edit text, fix tile seams.",
+  "description": "SudoMock MCP server for Claude, Cursor and VS Code. Start free with 500 credits and no credit card, then pay as you go or subscribe. Render 6,900+ free ready-made mockups, your own product photo or your own PSD: place artwork, edit text, fix tile seams.",
   "keywords": [
     "mcp",
     "model-context-protocol",
