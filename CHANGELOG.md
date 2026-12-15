@@ -1,5 +1,20 @@
 # Changelog
 
+## [3.14.1] - 2026-12-15
+
+### Changed
+
+- The package, registry and README descriptions lead with how to start: 500
+  free credits with no credit card, then pay as you go or a subscription.
+- The README pricing section states that without a subscription a photo
+  mockup render is a flat $0.15, and turning a product photo into a photo
+  mockup is a one-time $0.10 setup per photo, not a render price. A funded
+  balance keeps up to 500 stored templates.
+- `render_psd_mockup`, `create_photo_mockup`, `render_photo_mockup`,
+  `search_ready_made_mockups` and `get_account` (and their earlier names) open
+  with what the tool is for, what it costs and when a cheaper render exists.
+  Parameter descriptions are unchanged.
+
 ## [3.14.0] - 2026-12-05
 
 ### Added
