@@ -304,11 +304,11 @@ API request identifies this package as `mcp-stdio/<version>` in its
 
 ## Pricing and account limits
 
-Subscriptions from **$0.002** per render. Without one, **$0.05** per render, the same
+Subscriptions from **$0.002** per render. Without one, from **$0.05** per render, the same
 rate standalone mockup APIs charge on a paid plan. Funding the balance takes a **$5**
-minimum first payment. Photo mockups and video are priced by
-what they cost to produce rather than at the flat render rate, which is why the
-Credits column above is not uniform.
+minimum first payment. Video is priced separately. Without a subscription, a
+photo mockup render is a flat **$0.15**. Turning a product photo into a
+photo mockup is a one-time **$0.10** setup per photo, not a render price.
 
 A new account starts with **500 credits, granted once**, and needs no card to spend
 them. Until a card is verified and the $5 minimum is funded, that account is in
@@ -316,9 +316,9 @@ trial, and every render it makes is watermarked and capped at **1,024 px**. It c
 keep **5** PSD templates, run **one** render at a time, and a template that has gone
 13 days without a render is removed.
 
-Funding the balance lifts all of it at once. The watermark and the width cap come
-off, stored templates go to **150**, renders run **25** at a time alongside **10**
-concurrent uploads, and templates stop being removed for sitting idle.
+Funding the balance gives full-size output without a watermark, room for **500**
+stored templates, **25** renders at a time alongside **10** concurrent uploads, and
+templates that stay until you delete them.
 
 Trial is not a separate plan. It is the unfunded state of the pay-as-you-go tier, so
 `get_account` reports the same tier before and after funding; the balance is what

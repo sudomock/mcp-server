@@ -1,12 +1,12 @@
 // Fills the library's size from the live API into every file that states it:
-// src/library-size.ts (the tool description) and the package, registry and
-// README descriptions. publish.yml runs it before the build, so each release
+// src/library-size.ts (the tool description) and the package and README
+// descriptions. publish.yml runs it before the build, so each release
 // states the figure of its day. When the API cannot answer, the files keep
 // the figures they have and the release goes on.
 import { readFileSync, writeFileSync } from "node:fs";
 
 const SOURCE = "https://api.sudomock.com/api/v1/library/size";
-const FLOOR_FILES = ["README.md", "package.json", "server.json"];
+const FLOOR_FILES = ["README.md", "package.json"];
 
 let size;
 try {

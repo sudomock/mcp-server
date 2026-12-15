@@ -2113,7 +2113,7 @@ test("search_ready_made_mockups reads the catalogue and points at the next step"
     const own = tools.find((tool) => tool.name === "list_mockups");
     assert.match(own?.description ?? "", /use search_ready_made_mockups\.$/);
     const search = tools.find((tool) => tool.name === "search_ready_made_mockups");
-    assert.match(search?.description ?? "", /^Search SudoMock's free library of ready-made mockups\./);
+    assert.match(search?.description ?? "", /^Find a ready-made product mockup \(t-shirt, mug, poster, tote, phone case and more\) when the user has no template of their own\./);
     assert.deepEqual(
       Object.keys(search?.inputSchema.properties ?? {}).sort(),
       ["category", "limit", "page", "product_type", "search", "slug", "tag"]
